@@ -52,22 +52,39 @@ class JWSTImageViewer:
         os.makedirs(self.download_dir, exist_ok=True)
         self.current_images = {}
 
-    def search_by_coordinates(self, ra, dec, radius=0.1):
+    def search_by_coordinates(self, ra, dec, radius=0.2):
         """Cerca osservazioni per coordinate"""
-        print(f"\nCercando per coordinate: RA={ra}, DEC={dec}")
+        print(f"\nCercando per coordinate: RA={ra}, DEC={dec}, raggio={radius}°")
 
-        coords = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
+        try:
+            coords = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
 
-        obs = Observations.query_criteria(
-            coordinates=coords,
-            radius=radius * u.deg,
-            obs_collection="JWST",
-            instrument_name="NIRCAM",
-            dataproduct_type="image",
-            calib_level=[2, 3]
-        )
-
-        return obs
+            obs = Observations.query_criteria(
+                coordinates=coords,
+                radius=radius * u.deg,
+                obs_collection="JWST",
+                instrument_name="NIRCAM",
+                dataproduct_type="image",
+                calib_level=[2, 3]
+            )
+            print(f"Trovate {len(obs)} osservazioni per coordinate")
+            return obs
+        except Exception as e:
+            print(f"Errore ricerca coordinate: {e}")
+            # Prova senza filtro calib_level
+            try:
+                obs = Observations.query_criteria(
+                    coordinates=coords,
+                    radius=radius * u.deg,
+                    obs_collection="JWST",
+                    instrument_name="NIRCAM",
+                    dataproduct_type="image"
+                )
+                print(f"Trovate {len(obs)} osservazioni (senza filtro calib)")
+                return obs
+            except Exception as e2:
+                print(f"Errore seconda ricerca: {e2}")
+                return []
 
     def search_by_name(self, target_name):
         """Cerca osservazioni per nome target"""
