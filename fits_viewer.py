@@ -301,6 +301,7 @@ class FITSViewerGUI:
         self.processor = FITSProcessor()
         self.current_colormap = 'hubble'
         self.current_stretch = 'asinh'
+        self.colorbar = None
 
         # Color maps dictionary
         self.colormaps = {
@@ -485,8 +486,12 @@ class FITSViewerGUI:
             self.ax.tick_params(colors='white')
 
             # Add colorbar
-            if hasattr(self, 'colorbar'):
-                self.colorbar.remove()
+            if hasattr(self, 'colorbar') and self.colorbar is not None:
+                try:
+                    self.colorbar.remove()
+                except (AttributeError, ValueError):
+                    pass
+                self.colorbar = None
             self.colorbar = self.fig.colorbar(im, ax=self.ax, fraction=0.046, pad=0.04)
             self.colorbar.ax.yaxis.set_tick_params(color='white')
             plt.setp(plt.getp(self.colorbar.ax.axes, 'yticklabels'), color='white')
