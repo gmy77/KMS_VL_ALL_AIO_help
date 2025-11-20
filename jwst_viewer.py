@@ -51,25 +51,63 @@ class JWSTImageViewer:
         print(f"\nCercando osservazioni per: {target_name}")
         print(f"Strumento: {instrument}")
 
-        # Cerca nel database MAST
-        obs = Observations.query_criteria(
-            obs_collection="JWST",
-            instrument_name=instrument,
-            target_name=target_name,
-            dataproduct_type="image"
-        )
+        # Prima prova con ricerca wildcard
+        search_term = f"*{target_name.replace(' ', '*')}*"
 
-        if len(obs) == 0:
-            # Prova con ricerca per coordinate o nome parziale
+        try:
             obs = Observations.query_criteria(
                 obs_collection="JWST",
                 instrument_name=instrument,
+                target_name=search_term,
                 dataproduct_type="image"
             )
-            # Filtra per nome simile
-            mask = [target_name.lower() in str(row['target_name']).lower()
-                    for row in obs]
-            obs = obs[mask]
+        except:
+            obs = []
+
+        if len(obs) == 0:
+            # Prova ricerca per proposal_id per target noti
+            proposal_map = {
+                'NGC 3132': '2733',
+                'SMACS 0723': '2736',
+                'NGC 7319': '2732',
+                'Carina': '2731',
+                'M16': '2739',
+            }
+
+            for key, prop_id in proposal_map.items():
+                if key.lower() in target_name.lower():
+                    print(f"Cercando con proposal_id: {prop_id}")
+                    try:
+                        obs = Observations.query_criteria(
+                            obs_collection="JWST",
+                            instrument_name=instrument,
+                            proposal_id=prop_id,
+                            dataproduct_type="image"
+                        )
+                        if len(obs) > 0:
+                            break
+                    except:
+                        pass
+
+        if len(obs) == 0:
+            # Ultima risorsa: cerca tutte le osservazioni JWST e filtra
+            print("Ricerca estesa in corso...")
+            try:
+                obs = Observations.query_criteria(
+                    obs_collection="JWST",
+                    instrument_name=instrument,
+                    dataproduct_type="image",
+                    intentType="science"
+                )
+                # Filtra per nome simile
+                search_lower = target_name.lower().replace(' ', '')
+                mask = [search_lower in str(row['target_name']).lower().replace(' ', '') or
+                        search_lower in str(row['obs_title']).lower().replace(' ', '')
+                        for row in obs]
+                obs = obs[mask]
+            except Exception as e:
+                print(f"Errore nella ricerca: {e}")
+                obs = []
 
         if len(obs) == 0:
             print("Nessuna osservazione trovata.")
