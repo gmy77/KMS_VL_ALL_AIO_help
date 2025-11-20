@@ -9,25 +9,41 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.widgets import Slider, Button
 from astropy.io import fits
-from astropy.visualization import ZScaleInterval, ImageNormalize, AsinhStretch
+from astropy.visualization import AsinhStretch, ImageNormalize
+from astropy.coordinates import SkyCoord
+import astropy.units as u
 from astroquery.mast import Observations
 import warnings
 warnings.filterwarnings('ignore')
 
 # Mappatura filtri JWST NIRCam a colori RGB approssimativi
-# Ordinati per lunghezza d'onda (dal blu al rosso)
 NIRCAM_FILTERS = {
-    # Filtri a banda corta (SW) - più blu
     'F070W': {'wavelength': 0.70, 'color': 'blue'},
     'F090W': {'wavelength': 0.90, 'color': 'blue'},
     'F115W': {'wavelength': 1.15, 'color': 'blue'},
     'F150W': {'wavelength': 1.50, 'color': 'cyan'},
     'F200W': {'wavelength': 2.00, 'color': 'green'},
-    # Filtri a banda lunga (LW) - più rossi
     'F277W': {'wavelength': 2.77, 'color': 'yellow'},
     'F356W': {'wavelength': 3.56, 'color': 'orange'},
     'F444W': {'wavelength': 4.44, 'color': 'red'},
     'F410M': {'wavelength': 4.10, 'color': 'red'},
+    'F187N': {'wavelength': 1.87, 'color': 'green'},
+    'F335M': {'wavelength': 3.35, 'color': 'orange'},
+    'F470N': {'wavelength': 4.70, 'color': 'red'},
+}
+
+# Target popolari con coordinate RA/DEC
+POPULAR_TARGETS = {
+    'NGC 3132': {'ra': 151.755, 'dec': -40.436, 'desc': 'Nebulosa Anello del Sud'},
+    'Carina Nebula': {'ra': 161.265, 'dec': -59.684, 'desc': 'Nebulosa stellare spettacolare'},
+    'SMACS 0723': {'ra': 110.834, 'dec': -73.454, 'desc': 'Campo profondo'},
+    'Stephan Quintet': {'ra': 339.015, 'dec': 33.966, 'desc': 'Quintetto di Stephan'},
+    'NGC 1365': {'ra': 53.401, 'dec': -36.140, 'desc': 'Galassia a spirale barrata'},
+    'NGC 346': {'ra': 14.770, 'dec': -72.177, 'desc': 'Regione formazione stellare'},
+    'Pillars of Creation': {'ra': 274.700, 'dec': -13.807, 'desc': 'Pilastri della Creazione'},
+    'Jupiter': {'ra': 0.0, 'dec': 0.0, 'desc': 'Giove (ricerca per nome)'},
+    'NGC 7320': {'ra': 339.015, 'dec': 33.948, 'desc': 'Galassia in Quintetto Stephan'},
+    'Tarantula Nebula': {'ra': 84.676, 'dec': -69.101, 'desc': 'Nebulosa Tarantola in LMC'},
 }
 
 class JWSTImageViewer:
@@ -36,78 +52,78 @@ class JWSTImageViewer:
         os.makedirs(self.download_dir, exist_ok=True)
         self.current_images = {}
 
-    def search_observations(self, target_name, instrument="NIRCAM", max_results=50):
-        """
-        Cerca osservazioni JWST per un target specifico
+    def search_by_coordinates(self, ra, dec, radius=0.1):
+        """Cerca osservazioni per coordinate"""
+        print(f"\nCercando per coordinate: RA={ra}, DEC={dec}")
 
-        Args:
-            target_name: Nome dell'oggetto (es. "Carina Nebula", "NGC 1365")
-            instrument: Strumento JWST (NIRCAM, MIRI, NIRSPEC, NIRISS)
-            max_results: Numero massimo di risultati
+        coords = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
 
-        Returns:
-            Tabella delle osservazioni trovate
-        """
-        print(f"\nCercando osservazioni per: {target_name}")
-        print(f"Strumento: {instrument}")
+        obs = Observations.query_criteria(
+            coordinates=coords,
+            radius=radius * u.deg,
+            obs_collection="JWST",
+            instrument_name="NIRCAM",
+            dataproduct_type="image",
+            calib_level=[2, 3]
+        )
 
-        # Prima prova con ricerca wildcard
-        search_term = f"*{target_name.replace(' ', '*')}*"
+        return obs
 
+    def search_by_name(self, target_name):
+        """Cerca osservazioni per nome target"""
+        print(f"\nCercando per nome: {target_name}")
+
+        # Prova ricerca diretta con wildcard
         try:
             obs = Observations.query_criteria(
                 obs_collection="JWST",
-                instrument_name=instrument,
-                target_name=search_term,
-                dataproduct_type="image"
+                instrument_name="NIRCAM",
+                target_name=f"*{target_name}*",
+                dataproduct_type="image",
+                calib_level=[2, 3]
             )
+            if len(obs) > 0:
+                return obs
         except:
-            obs = []
+            pass
 
+        # Prova senza wildcard
+        try:
+            obs = Observations.query_criteria(
+                obs_collection="JWST",
+                instrument_name="NIRCAM",
+                target_name=target_name,
+                dataproduct_type="image",
+                calib_level=[2, 3]
+            )
+            if len(obs) > 0:
+                return obs
+        except:
+            pass
+
+        return []
+
+    def search_observations(self, target_name, max_results=100):
+        """
+        Cerca osservazioni JWST per un target
+        """
+        # Controlla se è un target popolare con coordinate
+        target_key = None
+        for key in POPULAR_TARGETS:
+            if key.lower() in target_name.lower() or target_name.lower() in key.lower():
+                target_key = key
+                break
+
+        obs = []
+
+        # Prima prova con coordinate se disponibili
+        if target_key and POPULAR_TARGETS[target_key]['ra'] != 0:
+            target_info = POPULAR_TARGETS[target_key]
+            obs = self.search_by_coordinates(target_info['ra'], target_info['dec'])
+
+        # Se non trova nulla, prova per nome
         if len(obs) == 0:
-            # Prova ricerca per proposal_id per target noti
-            proposal_map = {
-                'NGC 3132': '2733',
-                'SMACS 0723': '2736',
-                'NGC 7319': '2732',
-                'Carina': '2731',
-                'M16': '2739',
-            }
-
-            for key, prop_id in proposal_map.items():
-                if key.lower() in target_name.lower():
-                    print(f"Cercando con proposal_id: {prop_id}")
-                    try:
-                        obs = Observations.query_criteria(
-                            obs_collection="JWST",
-                            instrument_name=instrument,
-                            proposal_id=prop_id,
-                            dataproduct_type="image"
-                        )
-                        if len(obs) > 0:
-                            break
-                    except:
-                        pass
-
-        if len(obs) == 0:
-            # Ultima risorsa: cerca tutte le osservazioni JWST e filtra
-            print("Ricerca estesa in corso...")
-            try:
-                obs = Observations.query_criteria(
-                    obs_collection="JWST",
-                    instrument_name=instrument,
-                    dataproduct_type="image",
-                    intentType="science"
-                )
-                # Filtra per nome simile
-                search_lower = target_name.lower().replace(' ', '')
-                mask = [search_lower in str(row['target_name']).lower().replace(' ', '') or
-                        search_lower in str(row['obs_title']).lower().replace(' ', '')
-                        for row in obs]
-                obs = obs[mask]
-            except Exception as e:
-                print(f"Errore nella ricerca: {e}")
-                obs = []
+            obs = self.search_by_name(target_name)
 
         if len(obs) == 0:
             print("Nessuna osservazione trovata.")
@@ -115,48 +131,32 @@ class JWSTImageViewer:
 
         print(f"Trovate {len(obs)} osservazioni")
 
-        # Mostra risultati
+        # Mostra target unici
         unique_targets = list(set(obs['target_name']))
-        print("\nTarget disponibili:")
-        for i, t in enumerate(unique_targets[:20]):
-            print(f"  {i+1}. {t}")
+        print("\nTarget trovati:")
+        for i, t in enumerate(unique_targets[:15], 1):
+            print(f"  {i}. {t}")
 
         return obs[:max_results]
 
     def list_popular_targets(self):
-        """Mostra una lista di target popolari del JWST"""
-        targets = [
-            ("Carina Nebula", "Nebulosa stellare spettacolare"),
-            ("NGC 3132", "Nebulosa Anello del Sud"),
-            ("SMACS 0723", "Campo profondo - galassie lontane"),
-            ("NGC 7319", "Quintetto di Stephan"),
-            ("NGC 1365", "Galassia a spirale barrata"),
-            ("M16", "Pilastri della Creazione"),
-            ("NGC 346", "Regione di formazione stellare"),
-            ("WR 140", "Sistema stellare Wolf-Rayet"),
-            ("Jupiter", "Giove e le sue lune"),
-            ("Saturn", "Saturno e i suoi anelli"),
-        ]
+        """Mostra lista target popolari"""
+        print("\n" + "="*55)
+        print("  TARGET POPOLARI DEL JAMES WEBB")
+        print("="*55)
 
-        print("\n" + "="*50)
-        print("TARGET POPOLARI DEL JAMES WEBB")
-        print("="*50)
-        for i, (name, desc) in enumerate(targets, 1):
-            print(f"{i:2}. {name:20} - {desc}")
-        print("="*50)
+        targets = list(POPULAR_TARGETS.keys())
+        for i, name in enumerate(targets, 1):
+            desc = POPULAR_TARGETS[name]['desc']
+            print(f"{i:2}. {name:22} - {desc}")
 
-        return [t[0] for t in targets]
+        print("="*55)
+        return targets
 
     def get_data_products(self, observations):
-        """
-        Ottiene i prodotti dati per le osservazioni selezionate
-
-        Returns:
-            Lista dei prodotti dati disponibili
-        """
+        """Ottiene i prodotti dati per le osservazioni"""
         print("\nRecuperando prodotti dati...")
 
-        # Ottieni i prodotti
         products = Observations.get_product_list(observations)
 
         # Filtra per file immagine calibrati
@@ -164,45 +164,38 @@ class JWSTImageViewer:
             products,
             productType=["SCIENCE"],
             extension="fits",
-            calib_level=[2, 3]  # Calibrati
+            calib_level=[2, 3]
         )
 
-        # Preferisci i file _i2d.fits (immagini combinate)
+        # Preferisci i2d files
         i2d_mask = ['i2d' in str(p['productFilename']).lower() for p in filtered]
         if any(i2d_mask):
             filtered = filtered[i2d_mask]
 
         print(f"Trovati {len(filtered)} prodotti immagine")
-
         return filtered
 
     def download_images(self, products, filters=None):
-        """
-        Scarica le immagini FITS
-
-        Args:
-            products: Prodotti da scaricare
-            filters: Lista di filtri da scaricare (es. ['F090W', 'F200W', 'F444W'])
-
-        Returns:
-            Lista dei file scaricati
-        """
+        """Scarica le immagini FITS"""
         print("\nScaricamento immagini...")
 
-        # Filtra per filtri specifici se richiesto
         if filters:
             mask = []
             for p in products:
-                filename = str(p['productFilename']).lower()
-                match = any(f.lower() in filename for f in filters)
+                filename = str(p['productFilename']).upper()
+                match = any(f.upper() in filename for f in filters)
                 mask.append(match)
             products = products[mask]
 
         if len(products) == 0:
-            print("Nessun prodotto da scaricare con i filtri specificati")
+            print("Nessun prodotto da scaricare")
             return []
 
-        # Scarica
+        # Limita download
+        if len(products) > 10:
+            print(f"Limitando a 10 file (di {len(products)})")
+            products = products[:10]
+
         manifest = Observations.download_products(
             products,
             download_dir=self.download_dir,
@@ -211,7 +204,6 @@ class JWSTImageViewer:
 
         downloaded = [str(f) for f in manifest['Local Path'] if str(f).endswith('.fits')]
         print(f"Scaricati {len(downloaded)} file")
-
         return downloaded
 
     def identify_filter(self, filename):
@@ -223,14 +215,8 @@ class JWSTImageViewer:
         return None
 
     def load_fits_image(self, filepath):
-        """
-        Carica un'immagine FITS
-
-        Returns:
-            Array numpy con i dati dell'immagine
-        """
+        """Carica un'immagine FITS"""
         with fits.open(filepath) as hdul:
-            # Cerca l'estensione con i dati scientifici
             for ext in ['SCI', 1, 0]:
                 try:
                     if isinstance(ext, str):
@@ -242,24 +228,14 @@ class JWSTImageViewer:
                 except:
                     continue
 
-            # Fallback: prima estensione con dati 2D
             for hdu in hdul:
                 if hdu.data is not None and len(hdu.data.shape) == 2:
                     return hdu.data.astype(np.float64)
 
-        raise ValueError(f"Impossibile trovare dati immagine in {filepath}")
+        raise ValueError(f"Impossibile trovare dati in {filepath}")
 
     def select_rgb_filters(self, available_filters):
-        """
-        Seleziona i migliori filtri per R, G, B basandosi sulla lunghezza d'onda
-
-        Args:
-            available_filters: Lista di filtri disponibili
-
-        Returns:
-            Dizionario con filtri selezionati per R, G, B
-        """
-        # Ordina per lunghezza d'onda
+        """Seleziona i migliori filtri per RGB"""
         sorted_filters = sorted(
             [(f, NIRCAM_FILTERS.get(f, {'wavelength': 0})['wavelength'])
              for f in available_filters if f in NIRCAM_FILTERS],
@@ -267,142 +243,77 @@ class JWSTImageViewer:
         )
 
         if len(sorted_filters) < 3:
-            print("ATTENZIONE: meno di 3 filtri disponibili")
-            return None
+            print(f"ATTENZIONE: solo {len(sorted_filters)} filtri disponibili")
+            if len(sorted_filters) == 0:
+                return None
+            # Usa lo stesso filtro per canali mancanti
+            while len(sorted_filters) < 3:
+                sorted_filters.append(sorted_filters[-1])
 
-        # Seleziona filtri distribuiti per lo spettro
         n = len(sorted_filters)
-
-        # Blu: filtro con lunghezza d'onda più corta
         blue_filter = sorted_filters[0][0]
-        # Rosso: filtro con lunghezza d'onda più lunga
         red_filter = sorted_filters[-1][0]
-        # Verde: filtro centrale
-        green_idx = n // 2
-        green_filter = sorted_filters[green_idx][0]
+        green_filter = sorted_filters[n // 2][0]
 
-        selection = {
-            'R': red_filter,
-            'G': green_filter,
-            'B': blue_filter
-        }
+        selection = {'R': red_filter, 'G': green_filter, 'B': blue_filter}
 
-        print("\nFiltri selezionati per composizione RGB:")
-        print(f"  Rosso (R): {red_filter} ({NIRCAM_FILTERS[red_filter]['wavelength']} μm)")
-        print(f"  Verde (G): {green_filter} ({NIRCAM_FILTERS[green_filter]['wavelength']} μm)")
-        print(f"  Blu (B):   {blue_filter} ({NIRCAM_FILTERS[blue_filter]['wavelength']} μm)")
+        print("\nFiltri RGB selezionati:")
+        for ch, filt in selection.items():
+            wl = NIRCAM_FILTERS.get(filt, {}).get('wavelength', '?')
+            print(f"  {ch}: {filt} ({wl} μm)")
 
         return selection
 
-    def normalize_channel(self, data, stretch='asinh', clip_percentile=(0.5, 99.5)):
-        """
-        Normalizza un canale per la visualizzazione
-
-        Args:
-            data: Array dei dati
-            stretch: Tipo di stretch ('asinh', 'log', 'linear')
-            clip_percentile: Percentili per il clipping
-
-        Returns:
-            Array normalizzato [0, 1]
-        """
-        # Rimuovi NaN e infiniti
+    def normalize_channel(self, data, clip_percentile=(0.5, 99.5)):
+        """Normalizza un canale per visualizzazione"""
         data = np.nan_to_num(data, nan=0, posinf=0, neginf=0)
-
-        # Clipping basato su percentili
         vmin, vmax = np.percentile(data, clip_percentile)
         data = np.clip(data, vmin, vmax)
 
-        # Normalizza
-        if stretch == 'asinh':
-            # Stretch arcsinh per aumentare il range dinamico
-            norm = ImageNormalize(data, stretch=AsinhStretch())
-            normalized = norm(data)
-        elif stretch == 'log':
-            # Stretch logaritmico
-            data = data - vmin + 1
-            normalized = np.log10(data) / np.log10(data.max())
-        else:
-            # Lineare
-            normalized = (data - vmin) / (vmax - vmin)
-
+        norm = ImageNormalize(data, stretch=AsinhStretch())
+        normalized = norm(data)
         return np.clip(normalized, 0, 1)
 
     def align_images(self, images):
-        """
-        Allinea le immagini alla stessa dimensione (semplificato)
-
-        Returns:
-            Immagini ridimensionate alla stessa forma
-        """
-        # Trova la dimensione minima comune
+        """Allinea le immagini alla stessa dimensione"""
         min_shape = min(img.shape for img in images.values())
 
         aligned = {}
         for name, img in images.items():
             if img.shape != min_shape:
-                # Ritaglia al centro
                 y_start = (img.shape[0] - min_shape[0]) // 2
                 x_start = (img.shape[1] - min_shape[1]) // 2
                 aligned[name] = img[y_start:y_start+min_shape[0],
                                    x_start:x_start+min_shape[1]]
             else:
                 aligned[name] = img
-
         return aligned
 
-    def create_rgb_image(self, red_data, green_data, blue_data,
-                         stretch='asinh', clip_percentile=(0.5, 99.5)):
-        """
-        Crea un'immagine RGB composita
-
-        Args:
-            red_data, green_data, blue_data: Array dei canali
-            stretch: Tipo di normalizzazione
-            clip_percentile: Percentili per il clipping
-
-        Returns:
-            Array RGB (H, W, 3)
-        """
-        # Normalizza ogni canale
-        r = self.normalize_channel(red_data, stretch, clip_percentile)
-        g = self.normalize_channel(green_data, stretch, clip_percentile)
-        b = self.normalize_channel(blue_data, stretch, clip_percentile)
-
-        # Combina in RGB
-        rgb = np.stack([r, g, b], axis=-1)
-
-        return rgb
+    def create_rgb_image(self, red_data, green_data, blue_data, clip_percentile=(0.5, 99.5)):
+        """Crea immagine RGB composita"""
+        r = self.normalize_channel(red_data, clip_percentile)
+        g = self.normalize_channel(green_data, clip_percentile)
+        b = self.normalize_channel(blue_data, clip_percentile)
+        return np.stack([r, g, b], axis=-1)
 
     def visualize_interactive(self, images, rgb_selection):
-        """
-        Visualizza l'immagine RGB con controlli interattivi
-
-        Args:
-            images: Dizionario filtro -> dati
-            rgb_selection: Dizionario R/G/B -> filtro
-        """
-        # Allinea le immagini
+        """Visualizza l'immagine RGB con controlli interattivi"""
         images = self.align_images(images)
 
-        # Crea l'immagine RGB iniziale
         rgb = self.create_rgb_image(
             images[rgb_selection['R']],
             images[rgb_selection['G']],
             images[rgb_selection['B']]
         )
 
-        # Setup della figura
         fig = plt.figure(figsize=(14, 10))
         fig.suptitle('JWST Image Viewer - Composizione RGB', fontsize=14)
 
-        # Pannello principale per l'immagine
         ax_img = plt.axes([0.1, 0.25, 0.8, 0.65])
         img_display = ax_img.imshow(rgb, origin='lower')
         ax_img.set_title(f"R: {rgb_selection['R']} | G: {rgb_selection['G']} | B: {rgb_selection['B']}")
         ax_img.axis('off')
 
-        # Slider per i parametri
         ax_clip_min = plt.axes([0.2, 0.15, 0.6, 0.03])
         ax_clip_max = plt.axes([0.2, 0.10, 0.6, 0.03])
 
@@ -423,7 +334,6 @@ class JWSTImageViewer:
         slider_min.on_changed(update)
         slider_max.on_changed(update)
 
-        # Pulsante per salvare
         ax_save = plt.axes([0.8, 0.02, 0.1, 0.04])
         btn_save = Button(ax_save, 'Salva')
 
@@ -440,46 +350,17 @@ class JWSTImageViewer:
             print(f"Immagine salvata: {filename}")
 
         btn_save.on_clicked(save_image)
-
-        plt.show()
-
-    def visualize_channels(self, images):
-        """Mostra tutti i canali disponibili"""
-        n = len(images)
-        cols = min(3, n)
-        rows = (n + cols - 1) // cols
-
-        fig, axes = plt.subplots(rows, cols, figsize=(5*cols, 5*rows))
-        if n == 1:
-            axes = [axes]
-        else:
-            axes = axes.flatten()
-
-        for i, (filt, data) in enumerate(sorted(images.items())):
-            norm_data = self.normalize_channel(data)
-            axes[i].imshow(norm_data, cmap='gray', origin='lower')
-            wl = NIRCAM_FILTERS.get(filt, {}).get('wavelength', '?')
-            axes[i].set_title(f"{filt} ({wl} μm)")
-            axes[i].axis('off')
-
-        # Nascondi assi vuoti
-        for i in range(n, len(axes)):
-            axes[i].axis('off')
-
-        plt.tight_layout()
         plt.show()
 
     def run_interactive(self):
         """Esegue il viewer in modalità interattiva"""
-        print("\n" + "="*50)
+        print("\n" + "="*55)
         print("  JAMES WEBB SPACE TELESCOPE IMAGE VIEWER")
-        print("="*50)
+        print("="*55)
 
-        # Mostra target popolari
         popular = self.list_popular_targets()
 
-        # Input utente
-        print("\nInserisci il numero di un target popolare o digita un nome:")
+        print("\nInserisci numero target o nome personalizzato:")
         choice = input("> ").strip()
 
         try:
@@ -497,66 +378,70 @@ class JWSTImageViewer:
         obs = self.search_observations(target)
 
         if obs is None or len(obs) == 0:
-            print("Nessuna osservazione trovata. Prova un altro target.")
             return
 
-        # Ottieni prodotti dati
-        products = self.get_data_products(obs[:5])  # Limita per velocità
+        # Ottieni prodotti
+        products = self.get_data_products(obs[:10])
 
         if len(products) == 0:
-            print("Nessun prodotto immagine disponibile.")
+            print("Nessun prodotto disponibile.")
             return
 
-        # Mostra filtri disponibili
+        # Identifica filtri disponibili
         available_filters = set()
         for p in products:
-            filename = str(p['productFilename'])
-            filt = self.identify_filter(filename)
+            filt = self.identify_filter(str(p['productFilename']))
             if filt:
                 available_filters.add(filt)
 
         print(f"\nFiltri disponibili: {', '.join(sorted(available_filters))}")
 
-        # Seleziona filtri per RGB
+        if len(available_filters) == 0:
+            print("Nessun filtro NIRCam riconosciuto")
+            return
+
+        # Seleziona RGB
         rgb_selection = self.select_rgb_filters(list(available_filters))
 
         if rgb_selection is None:
-            print("Impossibile creare composizione RGB")
             return
 
-        # Scarica i dati
-        filters_to_download = [rgb_selection['R'], rgb_selection['G'], rgb_selection['B']]
+        # Scarica
+        filters_to_download = list(set([rgb_selection['R'], rgb_selection['G'], rgb_selection['B']]))
         downloaded = self.download_images(products, filters_to_download)
 
-        if len(downloaded) < 3:
-            print("Scaricati meno di 3 file, impossibile creare RGB")
+        if len(downloaded) == 0:
+            print("Nessun file scaricato")
             return
 
-        # Carica le immagini
+        # Carica immagini
         images = {}
         for filepath in downloaded:
             filt = self.identify_filter(filepath)
             if filt and filt in filters_to_download:
                 try:
                     images[filt] = self.load_fits_image(filepath)
-                    print(f"Caricato: {filt} - {images[filt].shape}")
+                    print(f"Caricato: {filt} - shape {images[filt].shape}")
                 except Exception as e:
-                    print(f"Errore caricamento {filepath}: {e}")
+                    print(f"Errore: {e}")
 
-        if len(images) < 3:
-            print("Impossibile caricare tutti i canali necessari")
+        if len(images) == 0:
+            print("Impossibile caricare le immagini")
             return
 
-        # Visualizza
+        # Verifica che tutti i canali siano disponibili
+        for ch in ['R', 'G', 'B']:
+            if rgb_selection[ch] not in images:
+                # Usa un filtro disponibile
+                if images:
+                    rgb_selection[ch] = list(images.keys())[0]
+
         print("\nCreazione immagine RGB...")
         self.visualize_interactive(images, rgb_selection)
 
 
 def main():
-    """Funzione principale"""
     viewer = JWSTImageViewer()
-
-    # Modalità interattiva
     try:
         viewer.run_interactive()
     except KeyboardInterrupt:
